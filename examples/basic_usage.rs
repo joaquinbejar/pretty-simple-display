@@ -1,3 +1,5 @@
+//! Basic usage example demonstrating `DebugPretty`, `DisplayPretty`, `DebugSimple`, and `DisplaySimple`.
+
 use pretty_simple_display::{DebugPretty, DebugSimple, DisplayPretty, DisplaySimple};
 use serde::{Deserialize, Serialize};
 
