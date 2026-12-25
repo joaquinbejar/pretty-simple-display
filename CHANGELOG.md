@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Added
 - Support for generic type parameters, lifetimes, const generics, and `where` clauses across all four derive macros (`DebugPretty`, `DisplayPretty`, `DebugSimple`, `DisplaySimple`).
 - GitHub Actions CI workflow (`fmt`, `clippy`, `test`, `doc`) and weekly Dependabot configuration.
