@@ -1,3 +1,5 @@
+//! Integration tests for `pretty-simple-display` derive macros.
+
 use pretty_simple_display::{DebugPretty, DebugSimple, DisplayPretty, DisplaySimple};
 use serde::{Deserialize, Serialize};
 
@@ -241,4 +243,62 @@ fn test_option_types() {
 
     assert!(debug_output.contains("\"some_value\": \"present\""));
     assert!(debug_output.contains("\"none_value\": null"));
+}
+
+#[test]
+fn test_generic_type_parameter() {
+    #[derive(Serialize, DebugPretty, DisplaySimple)]
+    struct Envelope<T> {
+        seq: u64,
+        payload: T,
+    }
+
+    let env = Envelope {
+        seq: 42,
+        payload: "hello",
+    };
+
+    assert_eq!(format!("{env}"), r#"{"seq":42,"payload":"hello"}"#);
+    let pretty = format!("{env:?}");
+    assert!(pretty.contains("{\n"));
+    assert!(pretty.contains("  \"seq\": 42"));
+}
+
+#[test]
+fn test_lifetime_and_const_generic() {
+    #[derive(Serialize, DisplayPretty, DebugSimple)]
+    struct TaggedValue<'a, T, const TAG: u8>
+    where
+        T: Copy,
+    {
+        label: &'a str,
+        value: T,
+    }
+
+    let item = TaggedValue::<i32, 7> {
+        label: "bid",
+        value: 100,
+    };
+
+    assert_eq!(format!("{item:?}"), r#"{"label":"bid","value":100}"#);
+    assert!(format!("{item}").contains("\"label\": \"bid\""));
+}
+
+#[test]
+fn test_serialization_error_does_not_panic() {
+    use std::collections::HashMap;
+
+    #[derive(Serialize, DisplaySimple, DebugPretty)]
+    struct NonStringKeyMap {
+        map: HashMap<(u8, u8), u8>,
+    }
+
+    let mut map = HashMap::new();
+    map.insert((1, 2), 3);
+    let bad = NonStringKeyMap { map };
+
+    let simple = format!("{bad}");
+    let pretty = format!("{bad:?}");
+    assert!(simple.starts_with("Error serializing to JSON:"));
+    assert!(pretty.starts_with("Error serializing to JSON:"));
 }

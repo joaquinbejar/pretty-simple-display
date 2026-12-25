@@ -179,39 +179,40 @@
 //! | `DisplaySimple` | `Display` | Compact JSON | APIs, compact serialization |
 
 use proc_macro::TokenStream;
+use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{DeriveInput, parse_macro_input};
+use syn::{DeriveInput, GenericParam, Generics, parse_macro_input, parse_quote};
 
-/// Derive macro that implements Debug trait using pretty JSON serialization
-///
-/// This generates a Debug implementation that outputs the struct as
-/// pretty-printed JSON using serde_json::to_string_pretty().
-///
-/// # Example
-/// ```rust
-/// use pretty_simple_display::DebugPretty;
-/// use serde::Serialize;
-///
-/// #[derive(Serialize, DebugPretty)]
-/// struct User {
-///     id: u64,
-///     name: String,
-/// }
-///
-/// let user = User { id: 1, name: "Alice".to_string() };
-/// println!("{:?}", user); // Pretty-printed JSON
-/// ```
-#[proc_macro_derive(DebugPretty)]
-pub fn derive_debug_pretty(input: TokenStream) -> TokenStream {
+/// Adds `::serde::Serialize` bounds to every type parameter so generic types
+/// can derive JSON formatting without requiring manual bounds on the struct.
+fn add_serialize_bounds(mut generics: Generics) -> Generics {
+    for param in &mut generics.params {
+        if let GenericParam::Type(type_param) = param {
+            type_param.bounds.push(parse_quote!(::serde::Serialize));
+        }
+    }
+    generics
+}
+
+/// Shared implementation for all four JSON `Debug`/`Display` derive macros.
+fn derive_json_fmt(
+    input: TokenStream,
+    trait_path: TokenStream2,
+    serializer: TokenStream2,
+) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = &input.ident;
+    let generics = add_serialize_bounds(input.generics);
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
     let expanded = quote! {
-        impl std::fmt::Debug for #name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match serde_json::to_string_pretty(self) {
-                    Ok(pretty_json) => write!(f, "{}", pretty_json),
-                    Err(e) => write!(f, "Error serializing to JSON: {}", e),
+        impl #impl_generics #trait_path for #name #ty_generics #where_clause {
+            fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                match #serializer(self) {
+                    ::core::result::Result::Ok(json) => ::core::write!(f, "{json}"),
+                    ::core::result::Result::Err(e) => {
+                        ::core::write!(f, "Error serializing to JSON: {e}")
+                    }
                 }
             }
         }
@@ -220,10 +221,41 @@ pub fn derive_debug_pretty(input: TokenStream) -> TokenStream {
     TokenStream::from(expanded)
 }
 
-/// Derive macro that implements Display trait using pretty JSON serialization
+/// Derive macro that implements `Debug` using pretty-printed JSON serialization.
 ///
-/// This generates a Display implementation that outputs the struct as
-/// pretty-printed JSON using serde_json::to_string_pretty().
+/// Generates a `core::fmt::Debug` implementation backed by
+/// `serde_json::to_string_pretty`. Supports structs, enums, lifetimes, generics,
+/// const generics, and `where` clauses.
+///
+/// # Example
+/// ```rust
+/// use pretty_simple_display::DebugPretty;
+/// use serde::Serialize;
+///
+/// #[derive(Serialize, DebugPretty)]
+/// struct User<T> {
+///     id: u64,
+///     payload: T,
+/// }
+///
+/// let user = User { id: 1, payload: "Alice" };
+/// let formatted = format!("{user:?}");
+/// assert!(formatted.contains("\"id\": 1"));
+/// ```
+#[proc_macro_derive(DebugPretty)]
+pub fn derive_debug_pretty(input: TokenStream) -> TokenStream {
+    derive_json_fmt(
+        input,
+        quote!(::core::fmt::Debug),
+        quote!(::serde_json::to_string_pretty),
+    )
+}
+
+/// Derive macro that implements `Display` using pretty-printed JSON serialization.
+///
+/// Generates a `core::fmt::Display` implementation backed by
+/// `serde_json::to_string_pretty`. Supports structs, enums, lifetimes, generics,
+/// const generics, and `where` clauses.
 ///
 /// # Example
 /// ```rust
@@ -237,31 +269,23 @@ pub fn derive_debug_pretty(input: TokenStream) -> TokenStream {
 /// }
 ///
 /// let user = User { id: 1, name: "Alice".to_string() };
-/// println!("{}", user); // Pretty-printed JSON
+/// let formatted = format!("{user}");
+/// assert!(formatted.contains("\"name\": \"Alice\""));
 /// ```
 #[proc_macro_derive(DisplayPretty)]
 pub fn derive_display_pretty(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    let name = &input.ident;
-
-    let expanded = quote! {
-        impl std::fmt::Display for #name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match serde_json::to_string_pretty(self) {
-                    Ok(pretty_json) => write!(f, "{}", pretty_json),
-                    Err(e) => write!(f, "Error serializing to JSON: {}", e),
-                }
-            }
-        }
-    };
-
-    TokenStream::from(expanded)
+    derive_json_fmt(
+        input,
+        quote!(::core::fmt::Display),
+        quote!(::serde_json::to_string_pretty),
+    )
 }
 
-/// Derive macro that implements Display trait using compact JSON serialization
+/// Derive macro that implements `Display` using compact JSON serialization.
 ///
-/// This generates a Display implementation that outputs the struct as
-/// compact JSON using serde_json::to_string().
+/// Generates a `core::fmt::Display` implementation backed by
+/// `serde_json::to_string`. Supports structs, enums, lifetimes, generics,
+/// const generics, and `where` clauses.
 ///
 /// # Example
 /// ```rust
@@ -275,31 +299,22 @@ pub fn derive_display_pretty(input: TokenStream) -> TokenStream {
 /// }
 ///
 /// let user = User { id: 1, name: "Alice".to_string() };
-/// println!("{}", user); // Compact JSON
+/// assert_eq!(format!("{user}"), r#"{"id":1,"name":"Alice"}"#);
 /// ```
 #[proc_macro_derive(DisplaySimple)]
 pub fn derive_display_simple(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    let name = &input.ident;
-
-    let expanded = quote! {
-        impl std::fmt::Display for #name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match serde_json::to_string(self) {
-                    Ok(json) => write!(f, "{}", json),
-                    Err(e) => write!(f, "Error serializing to JSON: {}", e),
-                }
-            }
-        }
-    };
-
-    TokenStream::from(expanded)
+    derive_json_fmt(
+        input,
+        quote!(::core::fmt::Display),
+        quote!(::serde_json::to_string),
+    )
 }
 
-/// Derive macro that implements Debug trait using compact JSON serialization
+/// Derive macro that implements `Debug` using compact JSON serialization.
 ///
-/// This generates a Debug implementation that outputs the struct as
-/// compact JSON using serde_json::to_string().
+/// Generates a `core::fmt::Debug` implementation backed by
+/// `serde_json::to_string`. Supports structs, enums, lifetimes, generics,
+/// const generics, and `where` clauses.
 ///
 /// # Example
 /// ```rust
@@ -313,25 +328,13 @@ pub fn derive_display_simple(input: TokenStream) -> TokenStream {
 /// }
 ///
 /// let user = User { id: 1, name: "Alice".to_string() };
-/// println!("{:?}", user); // Compact JSON
+/// assert_eq!(format!("{user:?}"), r#"{"id":1,"name":"Alice"}"#);
 /// ```
 #[proc_macro_derive(DebugSimple)]
 pub fn derive_debug_simple(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as DeriveInput);
-    let name = &input.ident;
-
-    let expanded = quote! {
-        impl std::fmt::Debug for #name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                match serde_json::to_string(self) {
-                    Ok(json) => write!(f, "{}", json),
-                    Err(e) => write!(f, "Error serializing to JSON: {}", e),
-                }
-            }
-        }
-    };
-
-    TokenStream::from(expanded)
+    derive_json_fmt(
+        input,
+        quote!(::core::fmt::Debug),
+        quote!(::serde_json::to_string),
+    )
 }
-
-// Unit tests are included in the doctests above and integration tests in tests/ directory
